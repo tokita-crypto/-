@@ -41,6 +41,17 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 .stat::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent)}
 .stat small{display:block;font-size:10px;font-weight:700;color:var(--sub);letter-spacing:.05em}
 .stat b{font-family:var(--num);font-weight:400;font-size:30px;line-height:1.1;color:var(--text);font-variant-numeric:tabular-nums}
+.timer{display:flex;align-items:center;gap:8px;margin-top:8px;background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px}
+.timer .tl{font-size:10px;font-weight:700;color:var(--sub);line-height:1.2}
+.timer .tv{font-family:var(--num);font-size:34px;line-height:1;letter-spacing:1px;font-variant-numeric:tabular-nums;flex:1;display:flex;align-items:center;gap:8px}
+.timer .dot{width:9px;height:9px;border-radius:50%;background:#45474e;flex:none}
+.timer.run .dot{background:var(--up);box-shadow:0 0 8px var(--up)}
+.timer.run .tv{color:var(--accent2)}
+@media (prefers-reduced-motion:no-preference){ .timer.run .dot{animation:blink 1.2s infinite} @keyframes blink{50%{opacity:.25}} }
+.timer button{height:38px;padding:0 14px;border-radius:10px;font-weight:900;font-size:14px}
+.timer .t-go{background:linear-gradient(180deg,var(--accent2),var(--accent));color:#1a0d04;min-width:92px}
+.timer.run .t-go{background:var(--surface);color:var(--text);border:1px solid var(--accent)}
+.timer .t-reset{color:var(--sub);border:1px solid var(--line)}
 
 /* calendar */
 .cal{background:var(--surface);border:1px solid var(--line);margin:14px;border-radius:18px;padding:14px}
@@ -210,6 +221,11 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
       <div class="stat"><small>合計レップ数</small><b id="sRep">0</b></div>
       <div class="stat"><small>合計負荷(kg)</small><b id="sLoad">0</b></div>
     </div>
+    <div class="timer" id="timer">
+      <div class="tv"><span class="dot"></span><span><span class="tl">トレーニング時間</span><br><span id="tVal">0:00:00</span></span></div>
+      <button class="t-go" id="tGo">▶ 開始</button>
+      <button class="t-reset" id="tReset">リセット</button>
+    </div>
   </header>
   <div id="list"></div>
   <button class="fab" id="fab">＋</button>
@@ -271,9 +287,11 @@ let viewMonth = new Date(); viewMonth.setDate(1);
 let curDate = null;
 let curPart = "胸";
 
+// 1日分のクラウド文書：{list:[種目...], timer:{ms, start}}（timer は計測した日だけ）
+function dayBody(k){ const b={list:db.logs[k]||[]}; if(db.timers&&db.timers[k]) b.timer=db.timers[k]; return b; }
 function load(){
-  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.logs){ d.custom=d.custom||{}; d.units=d.units||{}; return d; } }catch(e){}
-  return {logs:{}, custom:{}, units:{}};
+  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.logs){ d.custom=d.custom||{}; d.units=d.units||{}; d.timers=d.timers||{}; return d; } }catch(e){}
+  return {logs:{}, custom:{}, units:{}, timers:{}};
 }
 /* クラウド保存（claude.ai で開いたとき）。各自のデータは本人だけが読める領域に保存 */
 let cloud=null, uid=null, pending=new Set(), saveTimer=null, lastSent={}, inflight={}, needRender=false;
@@ -288,12 +306,12 @@ async function flush(){
   for(const k of keys){
     if(!k) continue;
     const ref=cloud.collection("data/users/"+uid).doc(k==="_custom"?"custom":"d-"+k);
-    const body = k==="_custom" ? {custom:db.custom, units:db.units} : {list:db.logs[k]||[]};
+    const body = k==="_custom" ? {custom:db.custom, units:db.units} : dayBody(k);
     const js=JSON.stringify(body);
     if(lastSent[k]===js) continue;
     inflight[k]=(inflight[k]||0)+1;
     try{
-      if(k!=="_custom" && !(db.logs[k]||[]).length) await ref.delete(); else await ref.set(body);
+      if(k!=="_custom" && !(db.logs[k]||[]).length && !db.timers[k]) await ref.delete(); else await ref.set(body);
       lastSent[k]=js;
     }catch(e){ toast("クラウド保存に失敗しました"); pending.add(k); }
     finally{ inflight[k]--; }
@@ -324,7 +342,7 @@ async function initCloud(){
       first=false;
       // 初回：この端末にだけある記録をクラウドへ送る
       const remote=new Set(snap.docs.map(x=>x.id));
-      Object.keys(db.logs).forEach(k=>{ if(!remote.has("d-"+k) && db.logs[k].length) pending.add(k); });
+      new Set([...Object.keys(db.logs),...Object.keys(db.timers)]).forEach(k=>{ if(!remote.has("d-"+k) && ((db.logs[k]||[]).length || db.timers[k])) pending.add(k); });
       if(!remote.has("custom") && (Object.keys(db.custom).length || Object.keys(db.units).length)) pending.add("_custom");
     }
     // 自分の書き込み中・書き込み待ちのデータは上書きしない（入力した値が消えるのを防ぐ）
@@ -344,11 +362,13 @@ async function initCloud(){
         const k=id.slice(2);
         if(busy(k)) return;
         if(data){
-          const list=JSON.parse(JSON.stringify(data.list||[])), js=JSON.stringify({list});
+          const list=JSON.parse(JSON.stringify(data.list||[])), timer=data.timer?JSON.parse(JSON.stringify(data.timer)):null;
+          const js=JSON.stringify(timer?{list,timer}:{list});
           lastSent[k]=js;
-          if(js===JSON.stringify({list:db.logs[k]||[]})) return;   // 中身が同じなら置き換えない
-          db.logs[k]=list;
-        } else { if(!db.logs[k]) return; delete db.logs[k]; }
+          if(js===JSON.stringify(dayBody(k))) return;   // 中身が同じなら置き換えない
+          if(list.length) db.logs[k]=list; else delete db.logs[k];
+          if(timer) db.timers[k]=timer; else delete db.timers[k];
+        } else { if(!db.logs[k] && !db.timers[k]) return; delete db.logs[k]; delete db.timers[k]; }
         if(k===curDate) curChanged=true;
       }
     });
@@ -356,6 +376,7 @@ async function initCloud(){
     if(pending.size){ clearTimeout(saveTimer); saveTimer=setTimeout(flush,300); }
     if(!$("home").classList.contains("hidden")) renderCal();
     else if(!$("dayView").classList.contains("hidden") && curChanged){
+      renderTimer();
       if(document.activeElement && ["INPUT","TEXTAREA"].includes(document.activeElement.tagName)) needRender=true;   // 入力中は描き直さない
       else renderDay();
     }
@@ -431,7 +452,7 @@ function openDay(date){
   $("dayLabel").textContent=`${y}/${m}/${d}`;
   $("home").classList.add("hidden"); $("dayView").classList.remove("hidden");
   scrollTop0();
-  renderDay();
+  renderDay(); renderTimer();
 }
 $("backBtn").onclick=()=>{
   if(db.logs[curDate] && !db.logs[curDate].length){ delete db.logs[curDate]; save(curDate); }
@@ -722,8 +743,8 @@ $("importFile").onchange=e=>{
         try{ localStorage.setItem(KEY+"-before-import", JSON.stringify(db)); }catch(_){}
         const saved=await exportBackup(`kintore-backup-before-import-${ymd(new Date())}.json`);
         if(!saved) toast("自動バックアップのファイル保存はされませんでした（端末内には控えを保存済み）");
-        const old=Object.keys(db.logs); db={logs:d.logs, custom:d.custom||{}, units:d.units||{}};
-        new Set([...old,...Object.keys(db.logs)]).forEach(k=>save(k)); save("_custom");
+        const old=[...Object.keys(db.logs),...Object.keys(db.timers)]; db={logs:d.logs, custom:d.custom||{}, units:d.units||{}, timers:d.timers||{}};
+        new Set([...old,...Object.keys(db.logs),...Object.keys(db.timers)]).forEach(k=>save(k)); save("_custom");
         renderCal(); toast("読み込みました"); });
     }catch(_){ toast("ファイルが正しくありません"); }
   });
@@ -768,7 +789,8 @@ async function makeShot(date){
   ctx.fillStyle=lg; ctx.font=`96px ${NUM}`; ctx.fillText("IRON LOG",P,140);
   const [y,m,d]=date.split("-"); const wd="日月火水木金土"[new Date(+y,+m-1,+d).getDay()];
   ctx.fillStyle=C.text; ctx.font=`64px ${NUM}`; ctx.textAlign="right"; ctx.fillText(`${y}.${m}.${d}`,W-P,128);
-  ctx.fillStyle=C.sub; ctx.font=`700 28px ${JP}`; ctx.fillText(`${wd}曜日のトレーニング`,W-P,172); ctx.textAlign="left";
+  const tms=timerMs(date);
+  ctx.fillStyle=C.sub; ctx.font=`700 28px ${JP}`; ctx.fillText(`${wd}曜日のトレーニング`+(tms>=1000?`　⏱ ${fmtDur(tms)}`:""),W-P,172); ctx.textAlign="left";
   ctx.fillStyle=C.accent; ctx.fillRect(P,200,W-2*P,4);
   // 合計
   const t=dayTotals(list); const stats=[["種目",t.ex],["セット",t.sets],["レップ",t.reps],["負荷 kg",fmt(t.load)]];
@@ -830,6 +852,34 @@ $("shotSave").onclick=async()=>{
   }catch(e){ if(e && e.name==="AbortError") return; }
   const a=document.createElement("a"); a.href=shotUrl; a.download=shotName; a.click();
 };
+
+/* ---------- トレーニング時間 ---------- */
+// 開始時刻を保存して計算するので、アプリを閉じても計測は続く
+function timerMs(date){ const t=db.timers[date]; if(!t) return 0; return (t.ms||0)+(t.start?Math.max(0,Date.now()-t.start):0); }
+function fmtDur(ms){ const s=Math.floor(ms/1000); return `${Math.floor(s/3600)}:${pad(Math.floor(s%3600/60))}:${pad(s%60)}`; }
+let timerTick=null;
+function renderTimer(){
+  if(!curDate) return;
+  const t=db.timers[curDate], run=!!(t&&t.start);
+  $("timer").classList.toggle("run",run);
+  $("tVal").textContent=fmtDur(timerMs(curDate));
+  $("tGo").textContent = run ? "❚❚ 停止" : (t&&t.ms ? "▶ 再開" : "▶ 開始");
+  $("tReset").hidden = !t;
+  clearInterval(timerTick); timerTick=null;
+  if(run) timerTick=setInterval(()=>{ if($("dayView").classList.contains("hidden")){ clearInterval(timerTick); timerTick=null; return; } $("tVal").textContent=fmtDur(timerMs(curDate)); },1000);
+}
+$("tGo").onclick=()=>{
+  const t=db.timers[curDate]||{ms:0,start:null};
+  if(t.start){ t.ms=(t.ms||0)+Math.max(0,Date.now()-t.start); t.start=null; }
+  else t.start=Date.now();
+  db.timers[curDate]=t; save(curDate); renderTimer();
+};
+$("tReset").onclick=()=>{
+  const date=curDate, prev=db.timers[date]; if(!prev) return;
+  delete db.timers[date]; save(date); renderTimer();
+  undoToast("トレーニング時間をリセットしました",()=>{ db.timers[date]=prev; save(date); if(curDate===date) renderTimer(); });
+};
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && !$("dayView").classList.contains("hidden")) renderTimer(); });
 
 // アプリを閉じる・切り替えるときは、待たずにすぐ保存する
 function flushNow(){ if(cloud && pending.size){ clearTimeout(saveTimer); flush(); } }
