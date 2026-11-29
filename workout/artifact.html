@@ -52,6 +52,20 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 .timer .t-go{background:linear-gradient(180deg,var(--accent2),var(--accent));color:#1a0d04;min-width:92px}
 .timer.run .t-go{background:var(--surface);color:var(--text);border:1px solid var(--accent)}
 .timer .t-reset{color:var(--sub);border:1px solid var(--line)}
+/* 下にスクロールしたら、戻るボタンとタイマーだけの1行に */
+#dayView header.compact{display:flex;align-items:center;gap:8px;padding-top:8px;padding-bottom:8px}
+#dayView header.compact .bar{min-height:0}
+#dayView header.compact h1,#dayView header.compact #shotBtn,#dayView header.compact .stats,#dayView header.compact .t-reset,
+#dayView header.compact .timer .tl,#dayView header.compact .timer .tv br{display:none}
+#dayView header.compact .timer{margin-top:0;flex:1;min-width:0;padding:4px 4px 4px 10px}
+#dayView header.compact .timer .tv{font-size:28px}
+.goals{display:flex;flex-direction:column;gap:8px}
+.goal{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:baseline;background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.goal .gk{font-family:var(--num);font-size:30px;line-height:1;grid-row:span 2}
+.goal .gt{font-size:12px;color:var(--sub);font-weight:700}
+.goal .gr{font-size:14px;font-weight:900}
+.goal .gr b{font-family:var(--num);font-weight:400;font-size:22px;color:var(--accent2)}
+.goal.done .gr{color:var(--up)}
 
 /* calendar */
 .cal{background:var(--surface);border:1px solid var(--line);margin:14px;border-radius:18px;padding:14px}
@@ -451,7 +465,7 @@ function openDay(date){
   const [y,m,d]=date.split("-");
   $("dayLabel").textContent=`${y}/${m}/${d}`;
   $("home").classList.add("hidden"); $("dayView").classList.remove("hidden");
-  scrollTop0();
+  setCompact(false); scrollTop0();
   renderDay(); renderTimer();
 }
 $("backBtn").onclick=()=>{
@@ -537,6 +551,9 @@ function renderDay(){
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 /* ---------- 成長グラフ ---------- */
+// 種目ごとの目標（推定1RM）
+const GOALS={"ベンチプレス":[{date:"2026-12-31",kg:110},{date:"2027-03-31",kg:120}]};
+const PINNED="ベンチプレス";   // 成長一覧で常に一番上
 const PERIODS=[["1m","1ヶ月",1],["3m","3ヶ月",3],["1y","1年",12],["all","全期間",0]];
 let gPeriod="1m", gEx=null;
 function periodStart(){
@@ -582,18 +599,34 @@ function spark(vals,w,h){
   const e=pts[pts.length-1];
   return `<svg viewBox="0 0 ${w} ${h}"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${e[0]}" cy="${e[1]}" r="2.8" fill="var(--accent2)"/></svg>`;
 }
-function bigChart(pts,unit){
-  const W=340,H=190,L=38,R=10,T=14,B=26;
+// きりのいい目盛り間隔（1・2・2.5・5・10…）
+function niceStep(range, target){
+  const raw=range/Math.max(1,target), p=Math.pow(10,Math.floor(Math.log10(raw)));
+  for(const m of [1,2,2.5,5,10]) if(m*p>=raw) return m*p;
+  return 10*p;
+}
+function bigChart(pts,unit,goals){
+  const W=340,H=190,L=38,R=10,T=16,B=26;
   if(!pts.length) return "";
-  const vals=pts.map(p=>p.v);
-  let mn=Math.min(...vals), mx=Math.max(...vals);
-  if(mn===mx){ mn-=5; mx+=5; } const pad=(mx-mn)*.12; mn=Math.max(0,mn-pad); mx+=pad;
+  goals=goals||[];
+  const vals=pts.map(p=>p.v).concat(goals.map(g=>g.kg));   // 目標線もグラフ内に収める
+  let lo=Math.min(...vals), hi=Math.max(...vals);
+  if(lo===hi){ lo-=1; hi+=1; }
+  let step=niceStep(hi-lo,4);
+  let mn=Math.floor(lo/step)*step, mx=Math.ceil(hi/step)*step;
+  if(mn===lo && mn-step>=0) mn-=step; if(mx===hi) mx+=step;   // 点が枠に張り付かないよう余白
+  if((mx-mn)/step>6){ step=niceStep(mx-mn,5); mn=Math.floor(lo/step)*step; mx=Math.ceil(hi/step)*step; if(mx===hi) mx+=step; }
+  mn=Math.max(0,mn);
   const t0=new Date(pts[0].d).getTime(), t1=new Date(pts[pts.length-1].d).getTime(), tr=t1-t0||1;
   const X=d=> pts.length===1 ? L+(W-L-R)/2 : L+(new Date(d).getTime()-t0)/tr*(W-L-R);
   const Y=v=> T+(1-(v-mn)/(mx-mn))*(H-T-B);
+  const dec=step%1?1:0;
   let g="";
-  for(let i=0;i<=3;i++){ const v=mn+(mx-mn)*i/3, y=Y(v);
-    g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="10" fill="var(--sub)">${Math.round(v)}</text>`; }
+  for(let v=mn; v<=mx+step/1000; v+=step){ const y=Y(v).toFixed(1);
+    g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${(+y+3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--sub)">${v.toFixed(dec)}</text>`; }
+  const gl=goals.map((gg,i)=>{ const y=Y(gg.kg).toFixed(1), c=i?"var(--up)":"var(--accent2)";
+    return `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/>`+
+      `<text x="${W-R}" y="${(+y-4).toFixed(1)}" text-anchor="end" font-size="10" font-weight="700" fill="${c}">目標 ${gg.kg}kg（${gg.date.slice(5).replace("-","/")}）</text>`; }).join("");
   const xy=pts.map(p=>[X(p.d),Y(p.v)]);
   const line=xy.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
   const area=line+` L${xy[xy.length-1][0].toFixed(1)} ${H-B} L${xy[0][0].toFixed(1)} ${H-B} Z`;
@@ -601,9 +634,9 @@ function bigChart(pts,unit){
   const lab=d=>d.slice(5).replace("-","/");
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="推移グラフ">
     <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".35"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
-    ${g}<text x="${L+4}" y="${T-3}" font-size="9" fill="var(--sub)">(${unit})</text>
+    ${g}<text x="${L+4}" y="${T-5}" font-size="9" fill="var(--sub)">(${unit})</text>
     ${pts.length>1?`<path d="${area}" fill="url(#ga)"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>`:""}
-    ${dots}
+    ${gl}${dots}
     <text x="${L}" y="${H-8}" font-size="10" fill="var(--sub)">${lab(pts[0].d)}</text>
     <text x="${W-R}" y="${H-8}" text-anchor="end" font-size="10" fill="var(--sub)">${lab(pts[pts.length-1].d)}</text>
   </svg>`;
@@ -626,7 +659,7 @@ function renderGrowth(){
   const body=$("gBody"); body.innerHTML="";
   if(gEx) return renderGrowthDetail(body);
   const names=[...new Set(Object.values(db.logs).flat().map(e=>e.name))];
-  const rows=names.map(growthOf).filter(g=>g.inAll.length).sort((a,b)=>(b.pct??-1e9)-(a.pct??-1e9) || b.inAll.length-a.inAll.length);
+  const rows=names.map(growthOf).filter(g=>g.inAll.length).sort((a,b)=>(b.name===PINNED)-(a.name===PINNED) || (b.pct??-1e9)-(a.pct??-1e9) || b.inAll.length-a.inAll.length);
   if(!rows.length){ body.innerHTML=`<div class="empty"><span class="big">NO DATA</span>この期間の記録がありません</div>`; return; }
   const note=document.createElement("div"); note.className="g-note";
   note.textContent="成長率＝期間の直前（なければ期間の最初）の記録と、最新の記録の推定1RMの比較。推定1RMは重さあり・12回以下のセットで計算。重さなしの種目は最大回数、秒の種目は最大秒数で比較。今日より後の日付は含めない。タップで詳細。";
@@ -651,6 +684,17 @@ function renderGrowthDetail(body){
   const best=Math.max(0,...g.inP.map(g.val)), maxW=Math.max(0,...g.inAll.map(x=>x.maxW));
   const vol=g.inAll.reduce((a,x)=>a+x.vol,0), reps=g.inAll.reduce((a,x)=>a+x.reps,0);
   const mLabel=g.useW?"推定1RM":g.time?"最大秒数":"最大回数";
+  // 目標：全期間の最高推定1RM（今日まで）との差
+  const goals=(g.useW && GOALS[gEx])||[];
+  const allBest=Math.max(0,...allS.filter(x=>x.date<=today).map(x=>x.best));
+  const dayMs=86400000, tNow=new Date(today+"T00:00:00").getTime();
+  const goalHtml=goals.length?`<div class="g-sec">目標</div><div class="goals">${goals.map((gg,i)=>{
+      const left=Math.round((gg.kg-allBest)*100)/100, days=Math.round((new Date(gg.date+"T00:00:00").getTime()-tNow)/dayMs);
+      const done=left<=0;
+      return `<div class="goal${done?" done":""}"><span class="gk" style="color:${i?"var(--up)":"var(--accent2)"}">${gg.kg}kg</span>
+        <span class="gt">${gg.date.replace(/-/g,"/")}まで</span>
+        <span class="gr">${done?"達成！":`あと <b>${fmt(left)}</b>kg`}・${days>=0?`残り <b>${days}</b>日`:"期限を過ぎました"}</span></div>`;
+    }).join("")}<div class="g-note">残りkgは、全期間の最高推定1RM（${fmt(allBest)}kg・推定値）との差です。</div></div>`:"";
   // 月別
   const months={}; g.inP.forEach(x=>{ const m=x.date.slice(0,7); months[m]=Math.max(months[m]||0,g.val(x)); });
   const mk=Object.keys(months).sort(), mMax=Math.max(1,...Object.values(months));
@@ -659,7 +703,8 @@ function renderGrowthDetail(body){
     <div class="lead"><b class="badge ${pctCls(g.pct)}" style="font-size:44px">${pctTxt(g.pct)}</b>
       <span>${g.base&&g.last&&g.base!==g.last?`${g.base.date.replace(/-/g,"/")} ${fmt(g.val(g.base))}${u} → ${g.last.date.replace(/-/g,"/")} ${fmt(g.val(g.last))}${u}`:"比較できる記録が2回以上になると成長率が出ます"}</span></div>
     <div class="g-sec">${mLabel}の推移</div>
-    <div class="g-chart">${pts.length?bigChart(pts,u):`<div class="g-note">この期間の記録がありません</div>`}</div>
+    <div class="g-chart">${pts.length?bigChart(pts,u,goals):`<div class="g-note">この期間の記録がありません</div>`}</div>
+    ${goalHtml}
     <div class="g-tiles">
       <div>${g.useW?"最高 推定1RM":mLabel}<b>${fmt(best)}${u}</b></div>
       ${g.useW?`<div>最大重量<b>${fmt(maxW)}kg</b></div>`:`<div>${g.time?"合計秒数":"合計レップ"}<b>${fmt(reps)}</b></div>`}
@@ -852,6 +897,18 @@ $("shotSave").onclick=async()=>{
   }catch(e){ if(e && e.name==="AbortError") return; }
   const a=document.createElement("a"); a.href=shotUrl; a.download=shotName; a.click();
 };
+
+/* ---------- 記録画面の上部：スクロールで1行に ---------- */
+let compact=false;
+function setCompact(on){ compact=on; document.querySelector("#dayView header").classList.toggle("compact",on); }
+$("app").addEventListener("scroll",()=>{
+  if($("dayView").classList.contains("hidden")) return;
+  const app=$("app"), st=app.scrollTop;
+  if(!compact && st>140){
+    setCompact(true);
+    if(app.scrollTop<60) setCompact(false);   // 縮めると内容が短くなりすぎる場合は戻す（ちらつき防止）
+  } else if(compact && st<40) setCompact(false);
+},{passive:true});
 
 /* ---------- トレーニング時間 ---------- */
 // 開始時刻を保存して計算するので、アプリを閉じても計測は続く
