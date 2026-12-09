@@ -132,6 +132,15 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 .memo:focus{outline:none;border-color:var(--accent)}
 .memo::placeholder{color:#5c5e66}
 .prev .pm{display:block;color:#b9a28f;margin-top:2px}
+.card.lr .cols,.card.lr .row{grid-template-columns:58px 1fr 66px 74px 32px}
+.row .nw{display:flex;align-items:center;gap:4px}
+.side{font-size:11px;font-weight:900;border-radius:6px;padding:2px 5px;line-height:1.2}
+.side.R{color:#1a0d04;background:var(--accent2)} .side.L{color:var(--text);background:#3b5b8f}
+.card-h button.lrb{width:auto;padding:0 8px;font-size:11px;font-weight:900;border:1px solid var(--line);border-radius:6px;height:26px}
+.card-h button.lrb.on{color:var(--accent2);border-color:var(--accent2)}
+.pmemo{margin:8px 12px 0;background:rgba(255,176,32,.08);border:1px solid rgba(255,176,32,.35);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.pmemo small{display:block;font-size:11px;font-weight:900;color:var(--accent2);margin-bottom:2px}
+.memo{margin-top:8px}
 .sub-btn{display:block;width:calc(100% - 28px);margin:-6px 14px 18px;padding:14px;border-radius:14px;font-size:15px;font-weight:900;color:var(--accent);background:var(--surface);border:1px solid var(--accent)}
 /* growth */
 #growthView .wrap{padding:14px 14px 40px;display:flex;flex-direction:column;gap:12px}
@@ -315,9 +324,10 @@ let curPart = "胸";
 
 // 1日分のクラウド文書：{list:[種目...], timer:{ms, start}}（timer は計測した日だけ）
 function dayBody(k){ const b={list:db.logs[k]||[]}; if(db.timers&&db.timers[k]) b.timer=db.timers[k]; return b; }
+function customBody(){ return {custom:db.custom, units:db.units, sides:db.sides||{}}; }
 function load(){
-  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.logs){ d.custom=d.custom||{}; d.units=d.units||{}; d.timers=d.timers||{}; return d; } }catch(e){}
-  return {logs:{}, custom:{}, units:{}, timers:{}};
+  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.logs){ d.custom=d.custom||{}; d.units=d.units||{}; d.timers=d.timers||{}; d.sides=d.sides||{}; return d; } }catch(e){}
+  return {logs:{}, custom:{}, units:{}, timers:{}, sides:{}};
 }
 /* クラウド保存（claude.ai で開いたとき）。各自のデータは本人だけが読める領域に保存 */
 let cloud=null, uid=null, pending=new Set(), saveTimer=null, lastSent={}, inflight={}, needRender=false;
@@ -332,7 +342,7 @@ async function flush(){
   for(const k of keys){
     if(!k) continue;
     const ref=cloud.collection("data/users/"+uid).doc(k==="_custom"?"custom":"d-"+k);
-    const body = k==="_custom" ? {custom:db.custom, units:db.units} : dayBody(k);
+    const body = k==="_custom" ? customBody() : dayBody(k);
     const js=JSON.stringify(body);
     if(lastSent[k]===js) continue;
     inflight[k]=(inflight[k]||0)+1;
@@ -369,7 +379,7 @@ async function initCloud(){
       // 初回：この端末にだけある記録をクラウドへ送る
       const remote=new Set(snap.docs.map(x=>x.id));
       new Set([...Object.keys(db.logs),...Object.keys(db.timers)]).forEach(k=>{ if(!remote.has("d-"+k) && ((db.logs[k]||[]).length || db.timers[k])) pending.add(k); });
-      if(!remote.has("custom") && (Object.keys(db.custom).length || Object.keys(db.units).length)) pending.add("_custom");
+      if(!remote.has("custom") && (Object.keys(db.custom).length || Object.keys(db.units).length || Object.keys(db.sides||{}).length)) pending.add("_custom");
     }
     // 自分の書き込み中・書き込み待ちのデータは上書きしない（入力した値が消えるのを防ぐ）
     const busy=k=>pending.has(k) || inflight[k]>0;
@@ -380,9 +390,10 @@ async function initCloud(){
       const id=ch.doc.id, data=ch.type==="removed"?null:ch.doc.data();
       if(id==="custom"){
         if(busy("_custom")) return;
-        const next={custom:JSON.parse(JSON.stringify((data&&data.custom)||{})), units:JSON.parse(JSON.stringify((data&&data.units)||{}))};
+        const cp=v=>JSON.parse(JSON.stringify(v||{}));
+        const next={custom:cp(data&&data.custom), units:cp(data&&data.units), sides:cp(data&&data.sides)};
         const js=JSON.stringify(next); lastSent["_custom"]=js;
-        if(js!==JSON.stringify({custom:db.custom, units:db.units})){ db.custom=next.custom; db.units=next.units; }
+        if(js!==JSON.stringify(customBody())){ db.custom=next.custom; db.units=next.units; db.sides=next.sides; }
       }
       else if(id.startsWith("d-")){
         const k=id.slice(2);
@@ -421,6 +432,11 @@ const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
 const RM_MAX_REPS = 12;   // 13回以上は推定1RMを出さない（誤差が大きいため）
 const rm  = (w,r) => (w>0 && r>0 && r<=RM_MAX_REPS) ? (r===1 ? w : w*(1+r/40)) : 0;   // 1RM推定
 const TIME_EX = ["プランク","サイドプランク"];   // 秒で測る標準種目
+// 片側ずつ行う種目：奇数セット＝右、偶数セット＝左。名前で自動判定し、カードの「左右」ボタンで切り替え可
+const LR_RE=/ワンハンド|片手|片腕|片脚|シングルアーム|シングルレッグ|コンセントレーション|ブルガリアン/;
+const isLR = name => { const v=db.sides&&db.sides[name]; return v ? v==="on" : LR_RE.test(name); };
+const sideOf = j => j%2===0 ? "R" : "L";   // j は0始まり：1セット目=右
+const sideJP = j => sideOf(j)==="R" ? "右" : "左";
 const isTime = name => TIME_EX.includes(name) || (db.units && db.units[name]==="sec");
 const fmt = n => (Math.round(n*100)/100).toLocaleString();
 function toast(t){ const el=document.createElement("div"); el.className="toast"; el.textContent=t; document.body.appendChild(el); setTimeout(()=>el.remove(),1600); }
@@ -487,6 +503,12 @@ $("backBtn").onclick=()=>{
   renderCal();
 };
 
+// 前回メモ：メモが書かれている直近の記録（前回が空欄でも、その前のメモを出す）
+function lastMemo(name){
+  const dates=Object.keys(db.logs).filter(d=>d<curDate).sort().reverse();
+  for(const d of dates){ const ex=db.logs[d].find(e=>e.name===name && e.memo && e.memo.trim()); if(ex) return {date:d, memo:ex.memo}; }
+  return null;
+}
 function lastRecord(name){
   const dates=Object.keys(db.logs).filter(d=>d<curDate).sort().reverse();
   for(const d of dates){ const ex=db.logs[d].find(e=>e.name===name); if(ex) return {date:d, ex}; }
@@ -505,23 +527,26 @@ function renderDay(){
     box.innerHTML=`<div class="empty"><span class="big">NO LIFT YET</span>まだ種目がありません<br>右下の <b style="color:var(--accent)">＋</b> から種目を追加</div>`;
   }
   list.forEach((ex,i)=>{
-    const c=document.createElement("div"); c.className="card"; c.dataset.idx=i;
+    const lr=isLR(ex.name);
+    const c=document.createElement("div"); c.className="card"+(lr?" lr":""); c.dataset.idx=i;
     const prev=lastRecord(ex.name);
     const time=isTime(ex.name), ru=time?"秒":"回";
-    const prevTxt = prev ? `前回 ${prev.date.slice(5).replace("-","/")}：` + prev.ex.sets.filter(s=>num(s.r)>0).map(s=> time ? (num(s.w)>0?`${num(s.w)}kg×`:"")+`${num(s.r)}秒` : `${num(s.w)}kg×${num(s.r)}`).join(" / ") : "";
-    const prevMemo = prev && prev.ex.memo ? prev.ex.memo : "";
+    const prevTxt = prev ? `前回 ${prev.date.slice(5).replace("-","/")}：` + prev.ex.sets.map((s,k)=>[s,k]).filter(([s])=>num(s.r)>0).map(([s,k])=> (lr?sideJP(k):"") + (time ? (num(s.w)>0?`${num(s.w)}kg×`:"")+`${num(s.r)}秒` : `${num(s.w)}kg×${num(s.r)}`)).join(" / ") : "";
+    const pm = lastMemo(ex.name);
     c.innerHTML=`
       <div class="card-h">
         <span class="name">${esc(ex.name)}</span><span class="part">${esc(ex.part||"")}</span>
+        <button data-a="lr" class="lrb${lr?" on":""}" aria-pressed="${lr}" title="奇数セット＝右・偶数セット＝左">左右</button>
         <button data-a="up" ${i===0?"disabled":""}>▲</button>
         <button data-a="down" ${i===list.length-1?"disabled":""}>▼</button>
         <button data-a="delEx">✕</button>
       </div>
-      ${prevTxt?`<div class="prev">${esc(prevTxt)}${prevMemo?`<span class="pm">前回メモ：${esc(prevMemo)}</span>`:""}</div>`:""}
+      ${prevTxt?`<div class="prev">${esc(prevTxt)}</div>`:""}
+      ${pm?`<div class="pmemo"><small>前回のメモ（${pm.date.slice(5).replace("-","/")}）</small>${esc(pm.memo)}</div>`:""}
       <div class="cols"><span>セット</span><span style="text-align:right">重さ</span><span style="text-align:right">${time?"秒数":"回数"}</span><span style="text-align:right">RM</span><span></span></div>
       <div class="rows"></div>
       <div class="add-set"><button data-a="addSet">＋ セットを追加</button></div>
-      <textarea class="memo" rows="2" placeholder="メモ（例：3セット目は腰が反った／今日は調子が良かった）"></textarea>`;
+      <textarea class="memo" rows="2" placeholder="今日のメモ（反省・良かったところ。次回この種目を開くと表示されます）"></textarea>`;
     const exNow=()=>(db.logs[curDate]||[])[i];   // 同期で配列が入れ替わっても、常に今のデータに書き込む
     const memo=c.querySelector(".memo"); memo.value=ex.memo||"";
     memo.oninput=()=>{ const e=exNow(); if(!e) return; e.memo=memo.value; save(); };
@@ -530,13 +555,13 @@ function renderDay(){
       const r=document.createElement("div"); r.className="row";
       const ph = prev && prev.ex.sets[j] ? prev.ex.sets[j] : null;
       r.innerHTML=`
-        <span class="no">${j+1}</span>
+        <span class="nw"><span class="no">${j+1}</span>${lr?`<span class="side ${sideOf(j)}">${sideJP(j)}</span>`:""}</span>
         <span class="w"><input inputmode="decimal" value="${s.w??""}" placeholder="${ph&&ph.w?ph.w:"0"}"><span class="u">kg</span></span>
         <span class="r"><input inputmode="numeric" value="${s.r??""}" placeholder="${ph&&ph.r?ph.r:"0"}"><span class="u">${ru}</span></span>
         <span class="rm">${!time&&rm(num(s.w),num(s.r))?fmt(rm(num(s.w),num(s.r)))+"kg":"-"}</span>
         <button class="del">🗑</button>`;
       const [wIn,rIn]=r.querySelectorAll("input");
-      const upd=()=>{ const e=exNow(), st=e&&e.sets[j]; if(!st) return; st.w=wIn.value; st.r=rIn.value; const v=time?0:rm(num(s.w),num(s.r)); r.querySelector(".rm").textContent=v?fmt(v)+"kg":"-"; save(); updateStats(); };
+      const upd=()=>{ const e=exNow(), st=e&&e.sets[j]; if(!st) return; st.w=wIn.value; st.r=rIn.value; const v=time?0:rm(num(st.w),num(st.r)); r.querySelector(".rm").textContent=v?fmt(v)+"kg":"-"; save(); updateStats(); };
       wIn.oninput=upd; rIn.oninput=upd;
       r.querySelector(".del").onclick=()=>{
         const date=curDate, e=exNow(); if(!e) return; const removed=e.sets.splice(j,1)[0]; save(); renderDay();
@@ -546,13 +571,18 @@ function renderDay(){
     });
     c.querySelector('[data-a="addSet"]').onclick=()=>{
       const e=exNow(); if(!e) return;
-      const last=e.sets[e.sets.length-1];
-      e.sets.push({w:last?last.w:"", r:""}); save(); renderDay();
+      const n=e.sets.length, same=isLR(e.name) ? e.sets[n-2] : e.sets[n-1];   // 左右種目は同じ側の重さを引き継ぐ
+      e.sets.push({w:same?same.w:"", r:""}); save(); renderDay();
     };
     c.querySelector('[data-a="delEx"]').onclick=()=>{
       const date=curDate, L0=db.logs[date]||[]; const exR=L0.splice(i,1)[0]; if(!exR) return; save(); renderDay();
       const ex=exR;
       undoToast(`「${ex.name}」を削除しました`, ()=>{ const L=db.logs[date]||(db.logs[date]=[]); L.splice(Math.min(i,L.length),0,ex); save(date); if(curDate===date) renderDay(); });
+    };
+    c.querySelector('[data-a="lr"]').onclick=()=>{
+      db.sides=db.sides||{}; const on=!isLR(ex.name);
+      if(on===LR_RE.test(ex.name)) delete db.sides[ex.name]; else db.sides[ex.name]=on?"on":"off";
+      save("_custom"); renderDay(); toast(on?"奇数セット＝右・偶数セット＝左で表示します":"左右の表示をやめました");
     };
     c.querySelector('[data-a="up"]').onclick=()=>{ const L=db.logs[curDate]; if(!L||i<1) return; [L[i-1],L[i]]=[L[i],L[i-1]]; save(); renderDay(); };
     c.querySelector('[data-a="down"]').onclick=()=>{ const L=db.logs[curDate]; if(!L||i>=L.length-1) return; [L[i+1],L[i]]=[L[i],L[i+1]]; save(); renderDay(); };
@@ -777,7 +807,8 @@ function addExercise(name){
     toast("この種目は追加済みです"); return;
   }
   const prev=lastRecord(name);
-  const sets=[0,1,2].map(i=>({w: prev&&prev.ex.sets[i]?prev.ex.sets[i].w:"", r:""}));
+  const n=isLR(name)?4:3;   // 左右種目は 右・左・右・左
+  const sets=[...Array(n).keys()].map(i=>({w: prev&&prev.ex.sets[i]?prev.ex.sets[i].w:"", r:""}));
   db.logs[curDate].push({name, part:curPart, sets});
   save(); $("modal").classList.add("hidden"); renderDay();
   setTimeout(()=>{ const cs=document.querySelectorAll("#list .card"); if(cs.length) scrollToEl(cs[cs.length-1]); },50);
@@ -800,7 +831,7 @@ $("importFile").onchange=e=>{
         try{ localStorage.setItem(KEY+"-before-import", JSON.stringify(db)); }catch(_){}
         const saved=await exportBackup(`kintore-backup-before-import-${ymd(new Date())}.json`);
         if(!saved) toast("自動バックアップのファイル保存はされませんでした（端末内には控えを保存済み）");
-        const old=[...Object.keys(db.logs),...Object.keys(db.timers)]; db={logs:d.logs, custom:d.custom||{}, units:d.units||{}, timers:d.timers||{}};
+        const old=[...Object.keys(db.logs),...Object.keys(db.timers)]; db={logs:d.logs, custom:d.custom||{}, units:d.units||{}, timers:d.timers||{}, sides:d.sides||{}};
         new Set([...old,...Object.keys(db.logs),...Object.keys(db.timers)]).forEach(k=>save(k)); save("_custom");
         renderCal(); toast("読み込みました"); });
     }catch(_){ toast("ファイルが正しくありません"); }
@@ -826,7 +857,7 @@ async function makeShot(date){
   // 高さを先に計算
   const blocks=list.map(ex=>{
     const time=isTime(ex.name);
-    const sets=ex.sets.filter(s=>num(s.r)>0);
+    const sets=ex.sets.map((s,idx)=>({...s,idx})).filter(s=>num(s.r)>0);
     meas.font=`500 30px ${JP}`;
     const memo=ex.memo?wrapText(meas,ex.memo,W-2*P-64):[];
     const h=96+Math.max(1,sets.length)*64+(memo.length?24+memo.length*44:0)+28;
@@ -865,11 +896,14 @@ async function makeShot(date){
       ctx.strokeStyle=C.accent; ctx.lineWidth=2; rrect(ctx,tx,yy+28,tw,42,10); ctx.stroke(); ctx.fillStyle=C.accent; ctx.fillText(ex.part,tx+14,yy+58); }
     let ry=yy+96;
     if(!sets.length){ ctx.fillStyle=C.sub; ctx.font=`500 28px ${JP}`; ctx.fillText("記録なし",P+32,ry+42); ry+=64; }
+    const lrS=isLR(ex.name);
     sets.forEach((s,j)=>{
       const w=num(s.w), r=num(s.r), v=time?0:rm(w,r);
       ctx.strokeStyle=C.line; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(P+24,ry); ctx.lineTo(W-P-24,ry); ctx.stroke();
       ctx.fillStyle="#2b2d32"; ctx.beginPath(); ctx.arc(P+58,ry+32,22,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle=C.accent2; ctx.font=`32px ${NUM}`; ctx.textAlign="center"; ctx.fillText(String(j+1),P+58,ry+43);
+      ctx.fillStyle=C.accent2; ctx.font=`32px ${NUM}`; ctx.textAlign="center"; ctx.fillText(String(s.idx+1),P+58,ry+43);
+      if(lrS){ const R_=sideOf(s.idx)==="R"; ctx.fillStyle=R_?C.accent2:"#3b5b8f"; rrect(ctx,P+90,ry+16,40,32,8); ctx.fill();
+        ctx.fillStyle=R_?"#1a0d04":C.text; ctx.font=`900 22px ${JP}`; ctx.fillText(sideJP(s.idx),P+110,ry+40); }
       ctx.textAlign="right"; ctx.fillStyle=C.text; ctx.font=`52px ${NUM}`;
       const wTxt=w>0?fmt(w):(time?"":"自重");
       if(wTxt){ ctx.font=w>0?`52px ${NUM}`:`700 30px ${JP}`; ctx.fillText(wTxt,P+330,ry+48); if(w>0){ ctx.fillStyle=C.sub; ctx.font=`500 24px ${JP}`; ctx.textAlign="left"; ctx.fillText("kg",P+338,ry+48); } }
