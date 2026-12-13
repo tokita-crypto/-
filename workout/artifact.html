@@ -187,7 +187,14 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 .ex{display:flex;align-items:center;border-bottom:1px solid var(--line)}
 .ex button.pick{flex:1;text-align:left;padding:15px 6px;font-size:15px;font-weight:700}
 .ex .tag{font-size:10px;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:1px 6px;margin-left:6px}
-.ex .rm-ex{color:#5c5e66;padding:10px}
+.ex .rm-ex,.ex .ed-ex{color:#5c5e66;padding:10px}
+.card-h .name{display:flex;align-items:center;gap:6px;text-align:left;color:inherit;font:inherit;font-size:17px;font-weight:900;padding:0;background:none;border:none;width:auto;height:auto}
+.card-h .name .pen{font-size:12px;color:var(--sub);font-weight:400}
+#ren{align-items:center;z-index:56}
+#ren input[type=text]{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px;color:var(--text);margin-bottom:12px}
+#ren label{display:flex;gap:8px;align-items:flex-start;text-align:left;font-size:13px;color:var(--sub);margin-bottom:16px;line-height:1.5}
+#ren label input{margin-top:3px;accent-color:var(--accent)}
+#ren .btns .ok{background:linear-gradient(180deg,var(--accent2),var(--accent));color:#1a0d04}
 .custom{display:flex;gap:8px;padding:12px}
 .custom input{flex:1;min-width:0;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px}
 .custom button{background:linear-gradient(180deg,var(--accent2),var(--accent));color:#1a0d04;border-radius:10px;padding:0 16px;font-weight:900}
@@ -270,6 +277,14 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 </section>
 
 </div><!-- /#app -->
+
+<!-- ===== 種目名の変更 ===== -->
+<div class="modal hidden" id="ren"><div class="dlg-box">
+  <p id="renMsg">種目名を変更</p>
+  <input type="text" id="renInput" aria-label="新しい種目名">
+  <label><input type="checkbox" id="renAll" checked><span id="renAllTxt">ほかの日の記録もまとめて変更する</span></label>
+  <div class="btns"><button id="renNo">キャンセル</button><button class="ok" id="renOk">変更</button></div>
+</div></div>
 
 <!-- ===== 記録の画像 ===== -->
 <div class="modal hidden" id="shot">
@@ -523,7 +538,7 @@ function renderDay(){
     const pm = lastMemo(ex.name);
     c.innerHTML=`
       <div class="card-h">
-        <span class="name">${esc(ex.name)}</span><span class="part">${esc(ex.part||"")}</span>
+        <button class="name" data-a="ren" aria-label="種目名を変更">${esc(ex.name)}<span class="pen">✎</span></button><span class="part">${esc(ex.part||"")}</span>
         <button data-a="lr" class="lrb${lr?" on":""}" aria-pressed="${lr}" title="奇数セット＝右・偶数セット＝左">左右</button>
         <button data-a="up" ${i===0?"disabled":""}>▲</button>
         <button data-a="down" ${i===list.length-1?"disabled":""}>▼</button>
@@ -567,6 +582,7 @@ function renderDay(){
       const ex=exR;
       undoToast(`「${ex.name}」を削除しました`, ()=>{ const L=db.logs[date]||(db.logs[date]=[]); L.splice(Math.min(i,L.length),0,ex); save(date); if(curDate===date) renderDay(); });
     };
+    c.querySelector('[data-a="ren"]').onclick=()=>openRename(ex.name,curDate);
     c.querySelector('[data-a="lr"]').onclick=()=>{
       db.sides=db.sides||{}; const on=!isLR(ex.name);
       if(on===LR_RE.test(ex.name)) delete db.sides[ex.name]; else db.sides[ex.name]=on?"on":"off";
@@ -767,8 +783,9 @@ function renderExList(){
   const custom=db.custom[curPart]||[];
   [...custom.map(n=>({n,c:true})), ...PARTS[curPart].map(n=>({n,c:false}))].forEach(({n,c})=>{
     const row=document.createElement("div"); row.className="ex";
-    row.innerHTML=`<button class="pick">${esc(n)}${c?'<span class="tag">マイ種目</span>':""}${isTime(n)?'<span class="tag">秒</span>':""}</button>${c?'<button class="rm-ex">🗑</button>':""}`;
+    row.innerHTML=`<button class="pick">${esc(n)}${c?'<span class="tag">マイ種目</span>':""}${isTime(n)?'<span class="tag">秒</span>':""}</button>${c?'<button class="ed-ex" aria-label="名前を変更">✎</button><button class="rm-ex" aria-label="削除">🗑</button>':""}`;
     row.querySelector(".pick").onclick=()=>addExercise(n);
+    if(c) row.querySelector(".ed-ex").onclick=()=>openRename(n,null);
     if(c) row.querySelector(".rm-ex").onclick=()=>{
       ask(`マイ種目「${n}」を一覧から削除しますか？（過去の記録は残ります）`).then(ok=>{ if(ok){
         db.custom[curPart]=custom.filter(x=>x!==n); save("_custom"); renderExList();
@@ -826,6 +843,46 @@ $("importFile").onchange=e=>{
   });
   e.target.value="";
 };
+
+/* ---------- 種目名の変更 ---------- */
+// date を指定すると記録カードから（その日だけ or 全部）、null ならマイ種目から（全部）
+function openRename(oldName, date){
+  $("renMsg").textContent=`「${oldName}」の名前を変更`;
+  $("renInput").value=oldName;
+  const others=Object.keys(db.logs).filter(d=>d!==date && db.logs[d].some(e=>e.name===oldName)).length;
+  const showAll = date!==null && others>0;
+  $("renAll").parentElement.hidden=!showAll; $("renAll").checked=true;
+  $("renAllTxt").textContent=`ほかの日の「${oldName}」の記録（${others}日分）もまとめて変更する`;
+  $("ren").classList.remove("hidden"); setTimeout(()=>{ $("renInput").focus(); $("renInput").select(); },50);
+  $("renNo").onclick=()=>$("ren").classList.add("hidden");
+  $("renOk").onclick=()=>{
+    const nn=$("renInput").value.trim();
+    if(!nn){ toast("種目名を入力してください"); return; }
+    if(nn===oldName){ $("ren").classList.add("hidden"); return; }
+    const all = date===null || !showAll || $("renAll").checked;
+    const dates = all ? Object.keys(db.logs) : [date];
+    // 同じ日に新しい名前の種目がすでにあると重複するので止める
+    const clash=dates.find(d=>(db.logs[d]||[]).some(e=>e.name===oldName) && (db.logs[d]||[]).some(e=>e.name===nn));
+    if(clash){ toast(`${clash.slice(5).replace("-","/")} に「${nn}」がすでにあります`); return; }
+    dates.forEach(d=>{ let ch=false; (db.logs[d]||[]).forEach(e=>{ if(e.name===oldName){ e.name=nn; ch=true; } }); if(ch) save(d); });
+    let cch=false;
+    if(all){
+      Object.keys(db.custom).forEach(pt=>{ const L=db.custom[pt]; const k=L.indexOf(oldName); if(k>=0){ if(L.includes(nn)) L.splice(k,1); else L[k]=nn; cch=true; } });
+      if(db.units[oldName]){ db.units[nn]=db.units[oldName]; delete db.units[oldName]; cch=true; }
+      if(db.sides&&db.sides[oldName]){ db.sides[nn]=db.sides[oldName]; delete db.sides[oldName]; cch=true; }
+    } else if(date!==null){
+      // その日だけ変更：新しい名前の単位・左右設定は元の種目から引き継ぐ
+      if(db.units[oldName] && !db.units[nn]){ db.units[nn]=db.units[oldName]; cch=true; }
+      if(db.sides&&db.sides[oldName] && !db.sides[nn]){ db.sides[nn]=db.sides[oldName]; cch=true; }
+    }
+    if(cch) save("_custom");
+    $("ren").classList.add("hidden");
+    if(!$("modal").classList.contains("hidden")) renderExList();
+    if(!$("dayView").classList.contains("hidden")) renderDay();
+    toast(`「${nn}」に変更しました`);
+  };
+}
+$("renInput").addEventListener("keydown",e=>{ if(e.key==="Enter") $("renOk").click(); });
 
 /* ---------- 記録を画像にする ---------- */
 let shotBlob=null, shotUrl=null, shotName="";
