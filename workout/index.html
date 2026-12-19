@@ -203,6 +203,21 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 .card-h .name{display:flex;align-items:center;gap:6px;text-align:left;color:inherit;font:inherit;font-size:17px;font-weight:900;padding:0;background:none;border:none;width:auto;height:auto}
 .card-h .name .pen{font-size:12px;color:var(--sub);font-weight:400}
 #ren{align-items:center;z-index:56}
+/* 記録更新 */
+.row .rm.pr{color:var(--up);line-height:1}
+.row .rm.pr::after{content:"記録更新";display:block;font:900 9px/1.4 "Noto Sans JP",sans-serif;letter-spacing:.05em;color:var(--up)}
+#pr{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(5,5,7,.72)}
+#pr.hidden{display:none}
+.pr-box{position:relative;width:100%;max-width:340px;text-align:center;padding:26px 18px 18px;border-radius:20px;background:radial-gradient(circle at 50% 0,rgba(255,176,32,.35),transparent 60%),var(--surface);border:2px solid var(--accent2);box-shadow:0 0 40px rgba(255,106,19,.55)}
+.pr-en{font-family:var(--num);font-size:56px;line-height:1;letter-spacing:.03em;background:linear-gradient(180deg,#fff 30%,var(--accent2) 60%,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+.pr-jp{font-size:22px;font-weight:900;margin:4px 0 12px;color:var(--accent2)}
+#pr.goal .pr-jp{color:var(--up)}
+.pr-ex{font-size:15px;font-weight:700;color:var(--text)}
+.pr-v{font-family:var(--num);font-size:48px;line-height:1.1;color:var(--text)}
+.pr-v small{font-size:22px;color:var(--sub);margin-left:2px}
+.pr-sub{font-size:13px;color:var(--sub);margin-bottom:16px}
+#prOk{width:100%;padding:12px;border-radius:12px;font-size:16px;font-weight:900;color:#1a0d04;background:linear-gradient(180deg,var(--accent2),var(--accent))}
+@media (prefers-reduced-motion:no-preference){ #pr:not(.hidden) .pr-box{animation:prPop .45s cubic-bezier(.2,1.6,.4,1)} @keyframes prPop{from{transform:scale(.6);opacity:0}} }
 #ren input[type=text]{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px;color:var(--text);margin-bottom:12px}
 #ren label{display:flex;gap:8px;align-items:flex-start;text-align:left;font-size:13px;color:var(--sub);margin-bottom:16px;line-height:1.5}
 #ren label input{margin-top:3px;accent-color:var(--accent)}
@@ -291,6 +306,10 @@ header{position:sticky;top:0;z-index:10;padding:10px 14px 14px;
 </div><!-- /#app -->
 
 <!-- ===== 種目名の変更 ===== -->
+<div id="pr" class="hidden" role="alertdialog" aria-live="assertive"><div class="pr-box">
+  <div class="pr-en">NEW RECORD</div><div class="pr-jp">記録更新！</div>
+  <div class="pr-ex"></div><div class="pr-v"></div><div class="pr-sub"></div>
+  <button id="prOk">OK</button></div></div>
 <div class="modal hidden" id="ren"><div class="dlg-box">
   <p id="renMsg">種目名を変更</p>
   <input type="text" id="renInput" aria-label="新しい種目名">
@@ -548,6 +567,7 @@ function renderDay(){
     const time=isTime(ex.name), ru=time?"秒":"回";
     const prevTxt = prev ? `前回 ${prev.date.slice(5).replace("-","/")}：` + prev.ex.sets.map((s,k)=>[s,k]).filter(([s])=>num(s.r)>0).map(([s,k])=> (lr?sideJP(k):"") + (time ? (num(s.w)>0?`${num(s.w)}kg×`:"")+`${num(s.r)}秒` : `${num(s.w)}kg×${num(s.r)}`)).join(" / ") : "";
     const pm = lastMemo(ex.name);
+    const pb = time ? 0 : prevBestRM(ex.name, curDate);
     c.innerHTML=`
       <div class="card-h">
         <button class="name" data-a="ren" aria-label="種目名を変更">${esc(ex.name)}<span class="pen">✎</span></button><span class="part">${esc(ex.part||"")}</span>
@@ -573,11 +593,13 @@ function renderDay(){
         <span class="nw"><span class="no">${j+1}</span>${lr?`<span class="side ${sideOf(j)}">${sideJP(j)}</span>`:""}</span>
         <span class="w"><input inputmode="decimal" value="${s.w??""}" placeholder="${ph&&ph.w?ph.w:"0"}"><span class="u">kg</span></span>
         <span class="r"><input inputmode="numeric" value="${s.r??""}" placeholder="${ph&&ph.r?ph.r:"0"}"><span class="u">${ru}</span></span>
-        <span class="rm">${!time&&rm(num(s.w),num(s.r))?fmt(rm(num(s.w),num(s.r)))+"kg":"-"}</span>
+        <span class="rm${isPR(pb,time?0:rm(num(s.w),num(s.r)))?" pr":""}">${!time&&rm(num(s.w),num(s.r))?fmt(rm(num(s.w),num(s.r)))+"kg":"-"}</span>
         <button class="del">🗑</button>`;
       const [wIn,rIn]=r.querySelectorAll("input");
-      const upd=()=>{ const e=exNow(), st=e&&e.sets[j]; if(!st) return; st.w=wIn.value; st.r=rIn.value; const v=time?0:rm(num(st.w),num(st.r)); r.querySelector(".rm").textContent=v?fmt(v)+"kg":"-"; save(); updateStats(); };
+      const upd=()=>{ const e=exNow(), st=e&&e.sets[j]; if(!st) return; st.w=wIn.value; st.r=rIn.value; const v=time?0:rm(num(st.w),num(st.r)); const rc=r.querySelector(".rm"); rc.textContent=v?fmt(v)+"kg":"-"; rc.classList.toggle("pr",isPR(pb,v)); save(); updateStats();
+        if(!time){ const d=curDate, n=e.name; clearTimeout(prTimer); prTimer=setTimeout(()=>checkPR(d,n),1200); } };
       wIn.oninput=upd; rIn.oninput=upd;
+      wIn.onchange=rIn.onchange=()=>{ if(time) return; const e=exNow(); if(!e) return; clearTimeout(prTimer); checkPR(curDate,e.name); };
       r.querySelector(".del").onclick=()=>{
         const date=curDate, e=exNow(); if(!e) return; const removed=e.sets.splice(j,1)[0]; save(); renderDay();
         undoToast(`セット${j+1}を削除しました`, ()=>{ const e2=(db.logs[date]||[]).find(x=>x.name===e.name)||e; e2.sets.splice(Math.min(j,e2.sets.length),0,removed); save(date); if(curDate===date) renderDay(); });
@@ -606,6 +628,41 @@ function renderDay(){
   });
   updateStats();
 }
+/* ---------- 記録更新・目標達成 ---------- */
+// その日より前の最高推定1RM
+function prevBestRM(name,date){
+  let b=0;
+  Object.keys(db.logs).forEach(d=>{ if(d>=date) return;
+    db.logs[d].forEach(e=>{ if(e.name===name) e.sets.forEach(s=>{ b=Math.max(b,rm(num(s.w),num(s.r))); }); }); });
+  return b;
+}
+const isPR=(pb,v)=>pb>0 && v>pb+1e-9;   // 初めての種目は「更新」扱いにしない
+let prTimer=null, prHide=null;
+const prShown={};   // "日付|種目" → その日すでに祝った最高値（同じ値で何度も出さない）
+function checkPR(date,name){
+  if(isTime(name) || date>ymd(new Date())) return;
+  const e=(db.logs[date]||[]).find(x=>x.name===name); if(!e) return;
+  const best=Math.max(0,...e.sets.map(s=>rm(num(s.w),num(s.r)))); if(!best) return;
+  const pb=prevBestRM(name,date), k=date+"|"+name, base=Math.max(pb,prShown[k]||0);
+  const goal=(GOALS[name]||[]).filter(g=>best>=g.kg && base<g.kg).sort((a,b)=>b.kg-a.kg)[0];
+  if(!goal && !(pb>0 && best>base+1e-9)) return;
+  prShown[k]=best;
+  showPR(name,best,base,goal);
+}
+function showPR(name,best,pb,goal){
+  const el=$("pr");
+  el.classList.toggle("goal",!!goal);
+  el.querySelector(".pr-en").textContent=goal?"GOAL!":"NEW RECORD";
+  el.querySelector(".pr-jp").textContent=goal?`目標 ${goal.kg}kg 達成！`:"記録更新！";
+  el.querySelector(".pr-ex").textContent=name+"　推定1RM";
+  el.querySelector(".pr-v").innerHTML=`${fmt(best)}<small>kg</small>`;
+  el.querySelector(".pr-sub").textContent=pb>0?`これまでの最高 ${fmt(pb)}kg → +${fmt(best-pb)}kg（推定値）`:"推定値です";
+  el.classList.remove("hidden");
+  try{ navigator.vibrate && navigator.vibrate([60,40,120]); }catch(e){}
+  clearTimeout(prHide); prHide=setTimeout(hidePR,goal?6000:4000);
+}
+function hidePR(){ clearTimeout(prHide); $("pr").classList.add("hidden"); }
+$("pr").onclick=hidePR;
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 /* ---------- 成長グラフ ---------- */
